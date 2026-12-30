@@ -66,7 +66,7 @@ func TestConPTYLifecycle(t *testing.T) {
 	if err := child.resize(dimensions{97, 36}); err != nil {
 		t.Fatal(err)
 	}
-	write("[Console]::WriteLine(('SECOND' + [Console]::WindowWidth + 'x' + [Console]::WindowHeight + [char]0xD55C))")
+	write("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::WriteLine(('SECOND' + [Console]::WindowWidth + 'x' + [Console]::WindowHeight + [char]0xD55C))")
 	receive("SECOND97x36한")
 	write("exit 17")
 	select {
@@ -104,5 +104,49 @@ func TestConPTYStopsWithRelay(t *testing.T) {
 	case <-drained:
 	case <-time.After(15 * time.Second):
 		t.Fatal("ConPTY did not close its output pipe")
+	}
+}
+
+func TestPowerShellPipes(t *testing.T) {
+	command := `$body = [Console]::In.ReadToEnd(); [Console]::Out.Write($body); [Console]::Error.Write('diagnostic'); exit 7`
+	child, err := launch(commandOptions{Command: command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer child.release()
+	defer child.stop()
+	defer child.input.Close()
+	for _, out := range child.output {
+		defer out.file.Close()
+	}
+	result := make(chan string, 2)
+	for _, out := range child.output {
+		go func() {
+			data, err := io.ReadAll(out.file)
+			if err != nil {
+				result <- err.Error()
+				return
+			}
+			result <- fmt.Sprintf("%d:%s", out.record, data)
+		}()
+	}
+	if _, err := io.WriteString(child.input, "incoming"); err != nil {
+		t.Fatal(err)
+	}
+	child.eof()
+	output := map[string]bool{}
+	for range child.output {
+		select {
+		case line := <-result:
+			output[line] = true
+		case <-time.After(15 * time.Second):
+			t.Fatal("timed out reading PowerShell pipes")
+		}
+	}
+	if !output["6:incoming"] || !output["7:diagnostic"] {
+		t.Fatalf("unexpected PowerShell output: %v", output)
+	}
+	if code := child.wait(); code != 7 {
+		t.Fatalf("PowerShell exit code = %d, want 7", code)
 	}
 }
