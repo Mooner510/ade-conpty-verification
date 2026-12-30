@@ -201,6 +201,8 @@ func startInConsole(cmd *exec.Cmd, console windows.Handle) (windows.Handle, wind
 	}
 	si := windows.StartupInfoEx{ProcThreadAttributeList: attributes.List()}
 	si.Cb = uint32(unsafe.Sizeof(si))
+	// Null standard handles let ConPTY supply the child's console streams.
+	si.Flags = windows.STARTF_USESTDHANDLES
 	var pi windows.ProcessInformation
 	err = windows.CreateProcess(path, args, nil, nil, false,
 		windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_UNICODE_ENVIRONMENT|windows.CREATE_SUSPENDED,
